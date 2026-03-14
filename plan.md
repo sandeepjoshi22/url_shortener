@@ -122,3 +122,82 @@ pom.xml (or build.gradle)
 - Spring Data JPA
 - PostgreSQL
 - Docker & Docker Compose
+
+---
+
+# Stage 2: Stateless Service (Load Balancing)
+
+## Problem
+
+If you deploy **multiple instances**, session state must not exist in memory. All instances must share the same database to maintain consistency.
+
+## Architecture
+
+```
+           ┌──────────────┐
+Client ───►│ Load Balancer│
+           └──────┬───────┘
+                  │
+       ┌──────────┼──────────┐
+       ▼          ▼          ▼
+   App 1      App 2      App 3
+       │          │          │
+       └──────► Postgres ◄───┘
+```
+
+## Implementation
+
+### 1. Update docker-compose.yml
+- Changed app service to use `expose` instead of `ports` (internal port only)
+- Added Nginx service for load balancing
+- Supports scaling with `--scale app=N`
+
+### 2. Create nginx.conf
+- Configured Nginx as reverse proxy/load balancer
+- Uses `least_conn` algorithm for distribution
+- Forwards headers: Host, X-Real-IP, X-Forwarded-For, X-Forwarded-Proto
+
+### Key Configuration
+
+```nginx
+upstream app_servers {
+    least_conn;
+    server app:8080;
+}
+
+server {
+    listen 80;
+    location / {
+        proxy_pass http://app_servers;
+    }
+}
+```
+
+## Files Modified/Created
+
+- `docker-compose.yml` - Added Nginx service, updated app service
+- `nginx.conf` - Nginx load balancer configuration
+
+## Verification
+
+```bash
+# Start with 3 app instances
+docker-compose up -d --build --scale app=3
+
+# Test via load balancer (port 80)
+curl -X POST http://localhost/api/shorten \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://google.com"}'
+
+# Test redirect
+curl -I http://localhost/{shortCode}
+
+# Scale up/down
+docker-compose up -d --scale app=5
+```
+
+## Key Benefits
+- **Horizontal Scalability**: Add more instances as needed
+- **High Availability**: If one instance fails, others handle requests
+- **Stateless**: All instances share the same PostgreSQL database
+- **Load Distribution**: Nginx distributes traffic using least_conn algorithm
